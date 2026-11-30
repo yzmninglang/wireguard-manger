@@ -11,7 +11,7 @@
 | 按账户限速 | `tc`（需要内核 `sch_htb` / `act_police`） | wgshim 内部 TUN 限速，不依赖内核模块 |
 | 适用 | 内核支持 tc 的机器 | 内核缺少 tc 的机器（如 hinas 4.4） |
 
-同一份管理器二进制同时支持两种模式。详细设计见 [docs/architecture.md](docs/architecture.md)；用户态部署、迁移与回滚见 [docs/userspace.md](docs/userspace.md)；**从零部署（含依赖、示例配置、防火墙、首次使用检查清单）见 [docs/deploy-from-scratch.md](docs/deploy-from-scratch.md)**；IPv6 双栈（含 NAT66）见 [docs/ipv6-dualstack.md](docs/ipv6-dualstack.md)。
+同一份管理器二进制同时支持两种模式。**日常使用（登录、建账户、到期/配额/限速、冻结、导出配置、设置）见 [docs/usage.md](docs/usage.md)**；详细设计见 [docs/architecture.md](docs/architecture.md)；用户态部署、迁移与回滚见 [docs/userspace.md](docs/userspace.md)；**从零部署（含依赖、示例配置、防火墙、首次使用检查清单）见 [docs/deploy-from-scratch.md](docs/deploy-from-scratch.md)**；IPv6 双栈（含 NAT66）见 [docs/ipv6-dualstack.md](docs/ipv6-dualstack.md)。
 
 ## 功能
 
