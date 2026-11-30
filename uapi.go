@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/netip"
 	"os"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -36,6 +38,7 @@ type uapiPeer struct {
 }
 
 type uapiState struct {
+	PrivateKey string // base64
 	ListenPort int
 	Peers      []*uapiPeer
 }
@@ -93,6 +96,12 @@ func uapiGet(iface string) (*uapiState, error) {
 			continue
 		}
 		switch k {
+		case "private_key":
+			if cur == nil {
+				if pk, err := uapiHexToB64(v); err == nil {
+					st.PrivateKey = pk
+				}
+			}
 		case "listen_port":
 			st.ListenPort, _ = strconv.Atoi(v)
 		case "public_key":
@@ -138,60 +147,200 @@ type uapiSetPeer struct {
 	AllowedIPs   []string
 }
 
-func uapiSet(iface, privateKey string, listenPort int, peers []uapiSetPeer) error {
-	conn, err := uapiDial(iface)
-	if err != nil {
-		return err
-	}
-	defer conn.Close()
-	_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
+type uapiApplyResult struct {
+	Added   int
+	Updated int
+	Removed int
+}
 
-	privHex, err := uapiB64ToHex(privateKey)
-	if err != nil {
-		return fmt.Errorf("服务器私钥无效: %w", err)
+func (r uapiApplyResult) Changed() bool { return r.Added+r.Updated+r.Removed > 0 }
+
+// normalizePSK 把“全 0 的 PSK”当作空，便于比较。
+func normalizePSK(s string) string {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return ""
 	}
+	raw, err := base64.StdEncoding.DecodeString(s)
+	if err != nil || len(raw) != 32 {
+		return s
+	}
+	for _, b := range raw {
+		if b != 0 {
+			return s
+		}
+	}
+	return ""
+}
+
+func samePSK(a, b string) bool { return normalizePSK(a) == normalizePSK(b) }
+
+func canonicalAllowedIPs(in []string) []string {
+	out := make([]string, 0, len(in))
+	for _, s := range in {
+		if p, err := netip.ParsePrefix(s); err == nil {
+			out = append(out, p.Masked().String())
+		} else {
+			out = append(out, s)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+func sameAllowedIPs(a, b []string) bool {
+	ca, cb := canonicalAllowedIPs(a), canonicalAllowedIPs(b)
+	if len(ca) != len(cb) {
+		return false
+	}
+	for i := range ca {
+		if ca[i] != cb[i] {
+			return false
+		}
+	}
+	return true
+}
+
+// buildUAPIUpdate 对比当前状态和期望状态，只生成必要的 set 指令。
+// 未变化的 peer 完全不出现在指令里，因此它们的握手/会话不会被打断。
+func buildUAPIUpdate(cur *uapiState, privateKey string, listenPort int, peers []uapiSetPeer) (string, uapiApplyResult, error) {
+	var res uapiApplyResult
 	var b strings.Builder
 	b.WriteString("set=1\n")
-	b.WriteString("private_key=" + privHex + "\n")
-	if listenPort > 0 {
-		b.WriteString("listen_port=" + strconv.Itoa(listenPort) + "\n")
+	changed := false
+
+	if privateKey != "" {
+		privHex, err := uapiB64ToHex(privateKey)
+		if err != nil {
+			return "", res, fmt.Errorf("服务器私钥无效: %w", err)
+		}
+		if cur.PrivateKey != privateKey {
+			b.WriteString("private_key=" + privHex + "\n")
+			changed = true
+		}
 	}
-	b.WriteString("replace_peers=true\n")
+	if listenPort > 0 && cur.ListenPort != listenPort {
+		b.WriteString("listen_port=" + strconv.Itoa(listenPort) + "\n")
+		changed = true
+	}
+
+	desired := make(map[string]uapiSetPeer, len(peers))
+	for _, p := range peers {
+		desired[p.PublicKey] = p
+	}
+	current := make(map[string]*uapiPeer, len(cur.Peers))
+	for _, p := range cur.Peers {
+		current[p.PublicKey] = p
+	}
+
+	for _, p := range cur.Peers {
+		if _, ok := desired[p.PublicKey]; ok {
+			continue
+		}
+		pubHex, err := uapiB64ToHex(p.PublicKey)
+		if err != nil {
+			return "", res, fmt.Errorf("peer 公钥无效: %w", err)
+		}
+		b.WriteString("public_key=" + pubHex + "\nremove=true\n")
+		res.Removed++
+		changed = true
+	}
+
 	for _, p := range peers {
 		pubHex, err := uapiB64ToHex(p.PublicKey)
 		if err != nil {
-			return fmt.Errorf("peer 公钥无效: %w", err)
+			return "", res, fmt.Errorf("peer 公钥无效: %w", err)
+		}
+		c := current[p.PublicKey]
+		if c == nil {
+			b.WriteString("public_key=" + pubHex + "\n")
+			if p.PresharedKey != "" {
+				pskHex, err := uapiB64ToHex(p.PresharedKey)
+				if err != nil {
+					return "", res, fmt.Errorf("peer PSK 无效: %w", err)
+				}
+				b.WriteString("preshared_key=" + pskHex + "\n")
+			}
+			b.WriteString("replace_allowed_ips=true\n")
+			for _, ip := range p.AllowedIPs {
+				b.WriteString("allowed_ip=" + ip + "\n")
+			}
+			res.Added++
+			changed = true
+			continue
+		}
+
+		pskChanged := !samePSK(c.PresharedKey, p.PresharedKey)
+		ipsChanged := !sameAllowedIPs(c.AllowedIPs, p.AllowedIPs)
+		if !pskChanged && !ipsChanged {
+			continue
 		}
 		b.WriteString("public_key=" + pubHex + "\n")
-		if p.PresharedKey != "" {
-			pskHex, err := uapiB64ToHex(p.PresharedKey)
-			if err != nil {
-				return fmt.Errorf("peer PSK 无效: %w", err)
+		if pskChanged {
+			if p.PresharedKey == "" {
+				b.WriteString("preshared_key=" + strings.Repeat("0", 64) + "\n")
+			} else {
+				pskHex, err := uapiB64ToHex(p.PresharedKey)
+				if err != nil {
+					return "", res, fmt.Errorf("peer PSK 无效: %w", err)
+				}
+				b.WriteString("preshared_key=" + pskHex + "\n")
 			}
-			b.WriteString("preshared_key=" + pskHex + "\n")
 		}
-		for _, ip := range p.AllowedIPs {
-			b.WriteString("allowed_ip=" + ip + "\n")
+		if ipsChanged {
+			b.WriteString("replace_allowed_ips=true\n")
+			for _, ip := range p.AllowedIPs {
+				b.WriteString("allowed_ip=" + ip + "\n")
+			}
 		}
+		res.Updated++
+		changed = true
+	}
+
+	if !changed {
+		return "", res, nil
 	}
 	b.WriteString("\n")
+	return b.String(), res, nil
+}
 
-	if _, err := io.WriteString(conn, b.String()); err != nil {
-		return err
+// uapiApply 增量下发配置；返回新增/更新/删除的 peer 数量。
+func uapiApply(iface, privateKey string, listenPort int, peers []uapiSetPeer) (uapiApplyResult, error) {
+	var res uapiApplyResult
+	cur, err := uapiGet(iface)
+	if err != nil {
+		return res, err
+	}
+	payload, res, err := buildUAPIUpdate(cur, privateKey, listenPort, peers)
+	if err != nil {
+		return res, err
+	}
+	if payload == "" {
+		return res, nil
+	}
+
+	conn, err := uapiDial(iface)
+	if err != nil {
+		return res, err
+	}
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
+	if _, err := io.WriteString(conn, payload); err != nil {
+		return res, err
 	}
 	resp, err := readUAPIResponse(conn)
 	if err != nil {
-		return err
+		return res, err
 	}
 	for _, line := range strings.Split(resp, "\n") {
 		if strings.HasPrefix(line, "errno=") {
 			code := strings.TrimSpace(strings.TrimPrefix(line, "errno="))
 			if code != "0" {
-				return fmt.Errorf("UAPI 返回 errno=%s", code)
+				return res, fmt.Errorf("UAPI 返回 errno=%s", code)
 			}
 		}
 	}
-	return nil
+	return res, nil
 }
 
 func uapiB64ToHex(s string) (string, error) {

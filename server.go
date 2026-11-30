@@ -378,7 +378,8 @@ func (s *Server) applyLocked(now time.Time) error {
 				AllowedIPs:   ips,
 			})
 		}
-		if err := uapiSet(s.opts.Iface, s.serverPriv, s.listenPort, peers); err != nil {
+		res, err := uapiApply(s.opts.Iface, s.serverPriv, s.listenPort, peers)
+		if err != nil {
 			if oldErr == nil {
 				_ = writeFileAtomic(s.opts.ConfPath, old, 0o600)
 			}
@@ -388,6 +389,9 @@ func (s *Server) applyLocked(now time.Time) error {
 			}
 			s.lastApplyErr = msg
 			return err
+		}
+		if res.Changed() {
+			log.Printf("用户态 WireGuard 增量下发: +%d ~%d -%d", res.Added, res.Updated, res.Removed)
 		}
 	} else {
 		rt := renderRuntime(s.serverPriv, s.listenPort, s.db.Accounts, now)

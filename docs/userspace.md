@@ -143,6 +143,8 @@ journalctl -u wg-manager-us -n 50
 ## 注意与排错
 
 - **不要用 `wg syncconf/setconf/set` 操作用户态接口**：老版 `wireguard-tools`（1.0.20200513）会卡住。管理器已经改为走 UAPI。
+- **账户/限速修改不会导致全员重连**：管理器用增量 UAPI，只改动新增/变化/删除的 peer。修改一个账户时其他 peer 的会话保持。
+- **不要为了应用账户修改而重启 `wgshim-wg0`**：进程重启会重建 TUN 接口，所有客户端都要重新握手。账户修改直接保存即可，管理器会通过 UAPI 增量下发。
 - **不要用 `wg-quick up wg0` 启动用户态接口**：wg-quick 会调用 `wg setconf`，同样会卡住。用户态由 `wgshim-wg0.service` 启动。
 - `journalctl -u wgshim-wg0` 里出现 `no known endpoint for peer` 是正常的：该 peer 还没有发起过握手，服务器不知道它的 endpoint；客户端发起后会消失。
 - 如果 `wgshim-wg0` 反复重启，检查：

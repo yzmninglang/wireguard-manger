@@ -123,6 +123,15 @@ allowed_ip=10.8.0.2/32
 
 注意：`wireguard-tools` 1.0.20200513 的 `syncconf/setconf/set` 对 userspace 会**一直等待**（`get` 正常），所以管理器不调用这些命令，而是自己实现 UAPI 客户端（`uapi.go`）。
 
+用户态下发是**增量**的：先 `get` 当前状态，再对比期望配置，只发送：
+
+- 新增 peer
+- PSK 或 AllowedIPs 变化的 peer
+- 需要删除的 peer（`remove=true`）
+- 私钥/监听端口变化
+
+不会发送 `replace_peers=true`。因此修改一个账户、修改限速、重启管理器，都不会打断其他 peer 的握手和会话；只有被改动的 peer 会受影响。重启 `wgshim` 进程本身会重建 TUN 接口，所有 peer 需要重新握手，这是进程重启的固有代价。
+
 ## wgshim 限速
 
 wgshim 包了一层 `tun.Device`：
