@@ -14,6 +14,7 @@
   <a href="https://github.com/yzmninglang/wireguard-manger/releases"><img src="https://img.shields.io/badge/download-latest%20release-2dd4bf?style=flat-square" alt="Download"></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/yzmninglang/wireguard-manger?style=flat-square" alt="License"></a>
   <img src="https://img.shields.io/badge/platform-linux%20%7C%20arm64%20%2F%20amd64-blue?style=flat-square" alt="Platform">
+  <img src="https://img.shields.io/badge/Android-8.0%2B-3DDC84?style=flat-square&logo=android" alt="Android">
   <img src="https://img.shields.io/badge/Go-1.23%2B-00ADD8?style=flat-square&logo=go" alt="Go">
 </p>
 
@@ -45,6 +46,7 @@
 - **连接事件**：上线、离线、端点变更、到期、续期、冻结、修改，最近 40 条/账户
 - **客户端交付**：`.conf` 复制/下载、二维码，手机 WireGuard App 扫码导入
 - **IPv6 双栈**：可关闭客户端 IPv6，也可配置 ULA + NAT66 完整双栈
+- **Android 客户端**：Compose Material 3，填服务器地址/端口登录，在手机上管理账户、配额、限速和二维码
 - **旧配置迁移**：首次启动自动导入 `wg0.conf` 的 peer，并尝试补全 wg-gen-web 私钥
 - **安全**：PBKDF2-SHA256 密码、CSRF、登录限速、会话签名、HttpOnly cookie
 
@@ -115,6 +117,20 @@ cat /etc/wg-manager/initial-password.txt
 
 > 如果 8085 打不开，检查防火墙/安全组；公网使用请加 HTTPS 反代，或只通过 WireGuard/Tailscale 内网访问。
 
+## 📱 Android 客户端
+
+<p align="center">
+  <img src="docs/assets/android.png" alt="wg-manager Android 客户端" width="260">
+</p>
+
+不想开浏览器时，可以用原生 Android App 管理同一台服务器：
+
+1. 从 [Releases](https://github.com/yzmninglang/wireguard-manger/releases/latest) 下载 `wg-manager-android.apk`
+2. 安装后填写服务器地址和端口（如 `192.168.54.1`、`8085`）
+3. 输入管理密码，即可查看/添加/编辑/冻结账户，重置流量，查看配置和二维码
+
+支持 Android 8.0+，Material 3 深色/浅色主题；密码只用于登录，不会保存在手机上。详见 **[Android 文档](docs/android.md)**。
+
 ## 📖 文档
 
 | 文档 | 内容 |
@@ -123,6 +139,7 @@ cat /etc/wg-manager/initial-password.txt
 | [从零部署](docs/deploy-from-scratch.md) | 依赖、示例 wg0.conf、内核/用户态安装、升级/卸载、排错 |
 | [用户态 wgshim](docs/userspace.md) | 限速表、迁移/回滚、验证清单 |
 | [IPv6 双栈](docs/ipv6-dualstack.md) | ULA、ip6tables、NAT66、客户端配置 |
+| [Android 客户端](docs/android.md) | 安装、连接、功能、构建、签名、排错 |
 | [架构](docs/architecture.md) | 后端、下发流程、UAPI、限速实现 |
 
 ## 🧱 从源码构建（开发用）
@@ -148,8 +165,9 @@ tc.go                            tc 限速 + rates.json
 store.go / crypto.go / model.go  JSON 数据库、密码、密钥、数据结构
 web/                             内嵌前端
 wgshim/                          用户态 WireGuard + TUN 限速（独立 Go module）
+android/                         Android 客户端（Kotlin + Compose Material 3）
 deploy/                          systemd、安装/迁移/回滚脚本、示例配置
-docs/                            使用/部署/架构/IPv6 文档
+docs/                            使用/部署/架构/IPv6/Android 文档
 testdata/                        dry-run 冒烟测试
 ```
 
@@ -177,6 +195,9 @@ v1.3.1 起用户态下发为增量 UAPI，不会重置其他 peer；如果重启
 
 **Q：能同时管理内网和公网吗？**  
 可以，通过 Endpoint 与 AllowedIPs 组合；IPv6 双栈见专门文档。
+
+**Q：手机能管理吗？**  
+可以，安装 [Android 客户端](docs/android.md)，填服务器地址、端口和管理密码即可。
 
 ## 📄 License
 

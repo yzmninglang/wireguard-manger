@@ -14,3 +14,13 @@ initial-password.txt
 # wgshim 构建产物
 wgshim/wgshim
 wgshim/wgshim-*
+
+# Android 构建产物与本地签名
+android/.gradle/
+android/.idea/
+android/build/
+android/app/build/
+android/local.properties
+android/keystore.properties
+android/keystore/
+*.iml
