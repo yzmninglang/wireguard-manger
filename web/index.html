@@ -1,0 +1,223 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WireGuard 管理器</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230f1720'/%3E%3Cpath d='M18 40c0-9 7-16 16-16s16 7 16 16' fill='none' stroke='%232dd4bf' stroke-width='6' stroke-linecap='round'/%3E%3Ccircle cx='32' cy='44' r='5' fill='%232dd4bf'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+
+<div id="loginView" class="login-view hidden">
+  <form id="loginForm" class="login-card">
+    <div class="brand">
+      <div class="logo">W</div>
+      <div>
+        <h1>WireGuard 管理器</h1>
+        <p class="sub" id="loginServer">管理控制台</p>
+      </div>
+    </div>
+    <label class="field">
+      <span>管理密码</span>
+      <input id="loginPassword" type="password" autocomplete="current-password" required placeholder="输入网页管理密码" autofocus>
+    </label>
+    <button class="btn primary block" type="submit">登录</button>
+    <p id="loginError" class="form-error"></p>
+  </form>
+</div>
+
+<div id="appView" class="app hidden">
+  <header class="topbar">
+    <div class="brand small">
+      <div class="logo sm">W</div>
+      <div>
+        <h1>WireGuard 管理器</h1>
+        <p class="sub" id="topSub">hinas</p>
+      </div>
+    </div>
+    <div class="top-actions">
+      <span id="pubChip" class="chip mono" title="服务器公钥"></span>
+      <button id="btnSettings" class="btn ghost" type="button">设置</button>
+      <button id="btnLogout" class="btn ghost" type="button">退出</button>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <div id="banner" class="banner hidden"></div>
+
+    <section class="stats" id="stats"></section>
+
+    <section class="panel">
+      <div class="panel-head">
+        <h2>账户 <span id="countLabel" class="muted"></span></h2>
+        <div class="tools">
+          <input id="search" class="input search" placeholder="搜索名称 / IP / 公钥" autocomplete="off">
+          <label class="check inline"><input type="checkbox" id="autoRefresh" checked> 自动刷新</label>
+          <button id="btnApply" class="btn ghost" type="button" title="把当前账户状态重新写入并下发到 WireGuard">同步配置</button>
+          <button id="btnAdd" class="btn primary" type="button">＋ 添加账户</button>
+        </div>
+      </div>
+      <div class="table-wrap">
+        <table class="accounts">
+          <thead>
+            <tr>
+              <th>状态</th>
+              <th>名称</th>
+              <th>地址</th>
+              <th>到期</th>
+              <th>最近握手</th>
+              <th>流量</th>
+              <th class="right">操作</th>
+            </tr>
+          </thead>
+          <tbody id="accountRows"></tbody>
+        </table>
+        <div id="emptyState" class="empty hidden">没有匹配的账户</div>
+      </div>
+    </section>
+
+    <footer class="foot"><span id="footInfo" class="muted"></span></footer>
+  </main>
+</div>
+
+<dialog id="accountDialog" class="modal">
+  <form id="accountForm">
+    <header class="modal-head">
+      <h3 id="accountTitle">添加账户</h3>
+      <button type="button" class="icon-btn" data-close aria-label="关闭">×</button>
+    </header>
+    <div class="modal-body">
+      <input type="hidden" id="fId">
+      <label class="field">
+        <span>名称 *</span>
+        <input id="fName" required maxlength="64" placeholder="例如：macbook、张三的手机">
+      </label>
+      <div class="grid2">
+        <label class="field"><span>邮箱（可选）</span><input id="fEmail" maxlength="120"></label>
+        <label class="field"><span>备注（可选）</span><input id="fNote" maxlength="500"></label>
+      </div>
+      <label class="field">
+        <span>额外 AllowedIPs（服务器端，可选，逗号分隔）</span>
+        <input id="fExtra" placeholder="例如 192.168.64.0/24">
+      </label>
+      <div class="field">
+        <span>有效期</span>
+        <div class="seg" id="expiryModeSeg">
+          <button type="button" data-mode="keep" class="hidden">保持不变</button>
+          <button type="button" data-mode="never">永久</button>
+          <button type="button" data-mode="in" class="active">从现在起</button>
+          <button type="button" data-mode="extend">在现到期上追加</button>
+        </div>
+        <div class="row" id="expiryValueRow">
+          <input id="fExpiryValue" type="number" min="1" value="30" class="input num">
+          <select id="fExpiryUnit" class="input">
+            <option value="3600">小时</option>
+            <option value="86400" selected>天</option>
+          </select>
+          <span class="muted small" id="expiryHint"></span>
+        </div>
+      </div>
+      <label class="field">
+        <span>流量额度（GB，0 或留空 = 不限）</span>
+        <input id="fQuota" type="number" min="0" step="0.1" placeholder="例如 100">
+      </label>
+      <p class="muted small">累计上行 + 下行，用满后自动冻结断开；在详情里可单独重置已用流量。</p>
+      <label class="check" id="pskRow"><input type="checkbox" id="fPsk" checked> 为该账户生成预共享密钥（PSK，更安全）</label>
+      <p class="form-error" id="accountError"></p>
+    </div>
+    <footer class="modal-foot">
+      <button type="button" class="btn ghost" data-close>取消</button>
+      <button type="submit" class="btn primary" id="accountSubmit">保存</button>
+    </footer>
+  </form>
+</dialog>
+
+<dialog id="detailDialog" class="modal">
+  <header class="modal-head">
+    <h3 id="detailTitle">账户详情</h3>
+    <button type="button" class="icon-btn" data-close aria-label="关闭">×</button>
+  </header>
+  <div class="modal-body" id="detailBody"></div>
+  <footer class="modal-foot">
+    <button type="button" class="btn ghost" data-close>关闭</button>
+    <button type="button" class="btn ghost" id="detailResetTrafficBtn">重置流量</button>
+    <button type="button" class="btn" id="detailConfigBtn">查看配置</button>
+    <button type="button" class="btn primary" id="detailEditBtn">编辑</button>
+  </footer>
+</dialog>
+
+<dialog id="configDialog" class="modal wide">
+  <header class="modal-head">
+    <h3 id="configTitle">客户端配置</h3>
+    <button type="button" class="icon-btn" data-close aria-label="关闭">×</button>
+  </header>
+  <div class="modal-body">
+    <p class="muted small" id="configHint">把下面的内容保存为 .conf 文件，导入 WireGuard 客户端；手机 App 也可以直接扫下面的二维码。</p>
+    <div id="qrWrap" class="qr-block hidden">
+      <div class="qr-wrap"><img id="configQr" alt="WireGuard 配置二维码" width="280" height="280"></div>
+      <div class="muted small">手机 WireGuard App 扫码即可导入</div>
+    </div>
+    <pre id="configText" class="config-box mono"></pre>
+    <p id="configError" class="form-error"></p>
+  </div>
+  <footer class="modal-foot">
+    <button type="button" class="btn ghost" data-close>关闭</button>
+    <button type="button" class="btn" id="btnCopyConfig">复制</button>
+    <button type="button" class="btn primary" id="btnDownloadConfig">下载 .conf</button>
+  </footer>
+</dialog>
+
+<dialog id="settingsDialog" class="modal wide">
+  <form id="settingsForm">
+    <header class="modal-head">
+      <h3>设置</h3>
+      <button type="button" class="icon-btn" data-close aria-label="关闭">×</button>
+    </header>
+    <div class="modal-body">
+      <h4>客户端默认参数</h4>
+      <label class="field">
+        <span>服务器 Endpoint</span>
+        <input id="sEndpoint" placeholder="hinas.example.com:53">
+      </label>
+      <div class="grid2">
+        <label class="field"><span>DNS（逗号分隔）</span><input id="sDns"></label>
+        <label class="field"><span>客户端 AllowedIPs（逗号分隔）</span><input id="sAllowed"></label>
+      </div>
+      <div class="grid3">
+        <label class="field"><span>PersistentKeepalive（秒）</span><input id="sKeepalive" type="number" min="0" max="3600"></label>
+        <label class="field"><span>MTU（0 = 默认）</span><input id="sMtu" type="number" min="0" max="9000"></label>
+        <label class="check"><input type="checkbox" id="sPsk"> 新账户默认使用 PSK</label>
+      </div>
+      <h4>地址池</h4>
+      <div class="grid2">
+        <label class="field"><span>IPv4 地址池（/24）</span><input id="sV4"></label>
+        <label class="field"><span>IPv6 前缀（/64）</span><input id="sV6"></label>
+      </div>
+      <p class="muted small">修改地址池只影响之后新建的账户，已有账户地址不变。</p>
+      <p id="settingsError" class="form-error"></p>
+
+      <h4>修改管理密码</h4>
+      <div class="grid3">
+        <label class="field"><span>当前密码</span><input id="pCurrent" type="password" autocomplete="current-password"></label>
+        <label class="field"><span>新密码（≥8 位）</span><input id="pNew" type="password" autocomplete="new-password"></label>
+        <label class="field"><span>确认新密码</span><input id="pConfirm" type="password" autocomplete="new-password"></label>
+      </div>
+      <p id="passwordError" class="form-error"></p>
+      <button type="button" class="btn ghost" id="btnChangePassword">修改密码</button>
+      <p class="muted small">填好上面三栏后，点「修改密码」或下方的「保存设置」都会修改密码。</p>
+
+      <h4>服务器信息</h4>
+      <dl class="kv" id="serverInfo"></dl>
+    </div>
+    <footer class="modal-foot">
+      <button type="button" class="btn ghost" data-close>关闭</button>
+      <button type="submit" class="btn primary">保存设置</button>
+    </footer>
+  </form>
+</dialog>
+
+<div id="toast" class="toast"></div>
+<script src="/static/app.js"></script>
+</body>
+</html>

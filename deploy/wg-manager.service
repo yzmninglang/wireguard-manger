@@ -1,0 +1,17 @@
+[Unit]
+Description=WireGuard Manager (web UI for wg0)
+After=network-online.target wg-quick@wg0.service
+Wants=network-online.target
+Requires=wg-quick@wg0.service
+
+[Service]
+Type=simple
+ExecStart=/opt/wg-manager/wg-manager -listen :8085 -wg-conf /etc/wireguard/wg0.conf -iface wg0 -data-dir /etc/wg-manager
+Restart=always
+RestartSec=3
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=yes
+
+[Install]
+WantedBy=multi-user.target

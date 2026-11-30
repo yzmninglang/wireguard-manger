@@ -1,0 +1,12 @@
+# 构建产物
+dist/
+*.exe
+*.test
+
+# 运行时数据（含客户端私钥与密码哈希）
+testdata/data/
+*.pid
+initial-password.txt
+
+# 编辑器
+.DS_Store
