@@ -139,6 +139,18 @@ curl -s http://127.0.0.1:8085/healthz
 
 如果是从已有内核 WG 迁移，不要按本节手工切换，使用 [userspace.md](userspace.md) 里的迁移脚本（带自动回滚）。
 
+## 3C. IPv6 双栈
+
+如果服务器本身有 IPv6 出口，并希望客户端通过隧道访问 IPv6：
+
+1. `wg0.conf` 的 `Address` 加上 ULA，例如 `fd23:23:25::1/64`
+2. `PostUp` 加 `ip6tables` 的 FORWARD 放行和 NAT66（`-s fd23:23:25::/64 -o ens3 MASQUERADE`）
+3. `sysctl net.ipv6.conf.all.forwarding=1` 并持久化
+4. 管理器设置里打开「客户端启用 IPv6」，`AllowedIPs` 包含 `::/0`
+5. 重新导出客户端配置
+
+完整示例和排错见 [ipv6-dualstack.md](ipv6-dualstack.md)。外层 Endpoint 用 IPv4 完全没问题。
+
 ## 4. 首次使用检查清单
 
 - [ ] `systemctl is-enabled`：当前模式的两个服务 enabled，另一套 disabled
