@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"os/exec"
 	"sort"
@@ -79,9 +80,48 @@ func tcSignature(accounts []*Account, now time.Time) string {
 	return hex.EncodeToString(sum[:8])
 }
 
+// writeRatesLocked 把限速表写给 wgshim（用户态 WireGuard 内部限速）。
+func (s *Server) writeRatesLocked(now time.Time) error {
+	if s.ratesFile == "" {
+		return nil
+	}
+	type entry struct {
+		Down int64 `json:"down"`
+		Up   int64 `json:"up"`
+	}
+	rates := map[string]entry{}
+	for _, a := range s.db.Accounts {
+		if a.Blocked(now) || (a.RateDownKbps == 0 && a.RateUpKbps == 0) {
+			continue
+		}
+		e := entry{
+			Down: int64(a.RateDownKbps) * 1000 / 8,
+			Up:   int64(a.RateUpKbps) * 1000 / 8,
+		}
+		if a.IPv4 != "" {
+			rates[a.IPv4] = e
+		}
+		if a.IPv6 != "" {
+			rates[a.IPv6] = e
+		}
+	}
+	data, err := json.MarshalIndent(rates, "", "  ")
+	if err != nil {
+		return err
+	}
+	data = append(data, '\n')
+	if err := writeFileAtomic(s.ratesFile, data, 0o600); err != nil {
+		return fmt.Errorf("写入限速文件 %s 失败: %w", s.ratesFile, err)
+	}
+	return nil
+}
+
 func (s *Server) syncTCLocked(now time.Time) error {
 	if s.opts.DryRun {
 		return nil
+	}
+	if s.userspace {
+		return s.writeRatesLocked(now)
 	}
 	sig := tcSignature(s.db.Accounts, now)
 	if sig == s.tcSig {

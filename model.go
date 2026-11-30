@@ -6,7 +6,7 @@ import (
 )
 
 const (
-	appVersion = "1.2.0"
+	appVersion = "1.3.0"
 	maxEvents  = 40
 	// 最近握手在此时长内视为在线
 	onlineWindow = 3 * time.Minute

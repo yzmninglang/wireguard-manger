@@ -185,8 +185,8 @@ function render() {
   if (sv.lastApplyError) problems.push('下发 WireGuard 配置失败：' + sv.lastApplyError);
   if (!sv.endpoint) problems.push('未设置客户端 Endpoint，导出的配置将缺少服务器地址（请到「设置」填写）。');
   if (st.unapplied > 0) problems.push(`有 ${st.unapplied} 个账户的生效状态与 WireGuard 不一致，可点击「同步配置」重试。`);
-  if (!sv.tcSupported && state.accounts.some((a) => a.rateDownKbps || a.rateUpKbps)) {
-    problems.push('当前内核不支持 tc 限速，已设置的限速不会生效。');
+  if (sv.rateMode === 'none' && state.accounts.some((a) => a.rateDownKbps || a.rateUpKbps)) {
+    problems.push('当前服务端不支持限速（内核缺少 tc 模块），已设置的限速不会生效。');
   }
   if (state.needsPasswordChange) problems.push('仍在使用初始密码，请尽快在「设置」中修改。');
   const banner = $('#banner');
@@ -742,8 +742,8 @@ function openSettings() {
     ['配置文件', sv.confPath],
     ['数据目录', sv.dataDir],
     ['版本', 'v' + sv.version],
-    ['运行模式', sv.dryRun ? 'dry-run（不执行 wg 命令）' : '正常'],
-    ['限速支持', sv.tcSupported ? '支持（tc HTB + police）' : '不支持（内核缺少 tc 模块）'],
+    ['运行模式', sv.dryRun ? 'dry-run（不执行 wg 命令）' : (sv.rateMode === 'userspace' ? '用户态 WireGuard（wgshim）' : '内核 WireGuard')],
+    ['限速支持', sv.rateMode === 'userspace' ? '支持（用户态 WireGuard）' : sv.rateMode === 'tc' ? '支持（tc HTB + police）' : '不支持（内核缺少 tc 模块）'],
     ['启动时间', dateText(sv.startedAt)],
   ];
   $('#serverInfo').innerHTML = rows.map(([k, v]) =>

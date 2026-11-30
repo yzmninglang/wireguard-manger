@@ -15,11 +15,13 @@ import (
 )
 
 type Options struct {
-	Listen   string
-	ConfPath string
-	Iface    string
-	DataDir  string
-	DryRun   bool
+	Listen    string
+	ConfPath  string
+	Iface     string
+	DataDir   string
+	DryRun    bool
+	Userspace bool
+	RatesFile string
 }
 
 type Server struct {
@@ -39,6 +41,8 @@ type Server struct {
 	lastApplyErr string
 	startedAt    time.Time
 
+	userspace   bool
+	ratesFile   string
 	tcSupported bool
 	tcSig       string
 
@@ -81,9 +85,20 @@ func newServer(opts Options) (*Server, error) {
 		listenPort: pc.ListenPort,
 		startedAt:  time.Now(),
 		guard:      newLoginGuard(),
+		userspace:  opts.Userspace,
+		ratesFile:  opts.RatesFile,
 	}
-	s.tcSupported = probeTCSupport()
-	log.Printf("tc 限速支持: %v", s.tcSupported)
+	if s.userspace {
+		s.tcSupported = false
+		if _, err := uapiGet(opts.Iface); err != nil {
+			log.Printf("用户态 WireGuard UAPI 暂不可用（%s）: %v", uapiSocketPath(opts.Iface), err)
+		} else {
+			log.Printf("用户态 WireGuard UAPI 可用: %s", uapiSocketPath(opts.Iface))
+		}
+	} else {
+		s.tcSupported = probeTCSupport()
+		log.Printf("tc 限速支持: %v", s.tcSupported)
+	}
 
 	now := time.Now()
 	s.applyDefaultsLocked()
@@ -111,7 +126,7 @@ func newServer(opts Options) (*Server, error) {
 	s.renameImportedLocked()
 	s.markAppliedFromConfLocked(pc)
 
-	if strings.TrimSpace(renderConf(s.ifaceLines, db.Accounts, now)) != strings.TrimSpace(string(content)) {
+	if s.userspace || strings.TrimSpace(renderConf(s.ifaceLines, db.Accounts, now)) != strings.TrimSpace(string(content)) {
 		if err := s.applyLocked(now); err != nil {
 			log.Printf("启动时同步 WireGuard 配置失败: %v", err)
 		}
@@ -347,34 +362,63 @@ func (s *Server) applyLocked(now time.Time) error {
 		return nil
 	}
 
-	rt := renderRuntime(s.serverPriv, s.listenPort, s.db.Accounts, now)
-	tmp, err := os.CreateTemp("", "wg-manager-*.conf")
-	if err != nil {
-		return err
-	}
-	name := tmp.Name()
-	defer os.Remove(name)
-	if err := tmp.Chmod(0o600); err != nil {
-		tmp.Close()
-		return err
-	}
-	if _, err := tmp.WriteString(rt); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
+	if s.userspace {
+		peers := make([]uapiSetPeer, 0, len(s.db.Accounts))
+		for _, a := range s.db.Accounts {
+			if a.PublicKey == "" || a.Blocked(now) {
+				continue
+			}
+			ips := a.AllowedIPs()
+			if len(ips) == 0 {
+				continue
+			}
+			peers = append(peers, uapiSetPeer{
+				PublicKey:    a.PublicKey,
+				PresharedKey: a.PresharedKey,
+				AllowedIPs:   ips,
+			})
+		}
+		if err := uapiSet(s.opts.Iface, s.serverPriv, s.listenPort, peers); err != nil {
+			if oldErr == nil {
+				_ = writeFileAtomic(s.opts.ConfPath, old, 0o600)
+			}
+			msg := fmt.Sprintf("通过 UAPI 下发失败: %v", err)
+			if s.lastApplyErr != msg {
+				log.Printf("%s", msg)
+			}
+			s.lastApplyErr = msg
+			return err
+		}
+	} else {
+		rt := renderRuntime(s.serverPriv, s.listenPort, s.db.Accounts, now)
+		tmp, err := os.CreateTemp("", "wg-manager-*.conf")
+		if err != nil {
+			return err
+		}
+		name := tmp.Name()
+		defer os.Remove(name)
+		if err := tmp.Chmod(0o600); err != nil {
+			tmp.Close()
+			return err
+		}
+		if _, err := tmp.WriteString(rt); err != nil {
+			tmp.Close()
+			return err
+		}
+		if err := tmp.Close(); err != nil {
+			return err
+		}
 
-	if err := wgSyncConf(s.opts.Iface, name); err != nil {
-		if oldErr == nil {
-			_ = writeFileAtomic(s.opts.ConfPath, old, 0o600)
+		if err := wgSyncConf(s.opts.Iface, name); err != nil {
+			if oldErr == nil {
+				_ = writeFileAtomic(s.opts.ConfPath, old, 0o600)
+			}
+			if s.lastApplyErr != err.Error() {
+				log.Printf("应用 WireGuard 配置失败: %v", err)
+			}
+			s.lastApplyErr = err.Error()
+			return err
 		}
-		if s.lastApplyErr != err.Error() {
-			log.Printf("应用 WireGuard 配置失败: %v", err)
-		}
-		s.lastApplyErr = err.Error()
-		return err
 	}
 	if err := s.syncRoutesLocked(now); err != nil {
 		msg := "同步 peer 路由失败: " + err.Error()
@@ -697,7 +741,13 @@ func (s *Server) refreshStats() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	stats, err := wgDump(s.opts.Iface)
+	var stats map[string]*PeerStat
+	var err error
+	if s.userspace {
+		stats, err = uapiDump(s.opts.Iface)
+	} else {
+		stats, err = wgDump(s.opts.Iface)
+	}
 	if err != nil {
 		if s.wgErr != err.Error() {
 			log.Printf("读取 WireGuard 状态失败: %v", err)
@@ -846,6 +896,7 @@ type serverView struct {
 	WgError        string    `json:"wgError"`
 	LastApplyError string    `json:"lastApplyError"`
 	TCSupported    bool      `json:"tcSupported"`
+	RateMode       string    `json:"rateMode"`
 }
 
 type statsView struct {
@@ -866,6 +917,16 @@ type stateView struct {
 	Settings            Settings      `json:"settings"`
 	Accounts            []accountView `json:"accounts"`
 	Stats               statsView     `json:"stats"`
+}
+
+func (s *Server) rateMode() string {
+	if s.userspace {
+		return "userspace"
+	}
+	if s.tcSupported {
+		return "tc"
+	}
+	return "none"
 }
 
 func (s *Server) accountViewLocked(a *Account, now time.Time) accountView {
@@ -957,6 +1018,7 @@ func (s *Server) stateLocked(csrf string) stateView {
 			WgError:        s.wgErr,
 			LastApplyError: s.lastApplyErr,
 			TCSupported:    s.tcSupported,
+			RateMode:       s.rateMode(),
 		},
 		Settings: s.db.Settings,
 		Accounts: accs,

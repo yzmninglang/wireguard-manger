@@ -10,3 +10,7 @@ initial-password.txt
 
 # 编辑器
 .DS_Store
+
+# wgshim 构建产物
+wgshim/wgshim
+wgshim/wgshim-*

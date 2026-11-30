@@ -23,9 +23,16 @@ func main() {
 	iface := flag.String("iface", "wg0", "WireGuard 接口名")
 	dataDir := flag.String("data-dir", "/etc/wg-manager", "数据目录（db.json 与初始密码）")
 	dryRun := flag.Bool("dry-run", false, "只写配置文件，不执行 wg 命令（用于验证）")
+	userspace := flag.Bool("userspace", false, "使用用户态 WireGuard（通过 UAPI socket 控制）")
+	ratesFile := flag.String("rates-file", "", "用户态限速表输出路径（默认 /etc/wireguard/<iface>-rates.json）")
 	setPwd := flag.Bool("set-password", false, "从标准输入读取新密码并退出")
 	genKey := flag.Bool("genkey", false, "生成一对 WireGuard 密钥并退出")
 	flag.Parse()
+
+	rf := *ratesFile
+	if rf == "" && *userspace {
+		rf = "/etc/wireguard/" + *iface + "-rates.json"
+	}
 
 	if *genKey {
 		priv, pub, err := generateKeypair()
@@ -68,11 +75,13 @@ func main() {
 	}
 
 	srv, err := newServer(Options{
-		Listen:   *listen,
-		ConfPath: *confPath,
-		Iface:    *iface,
-		DataDir:  *dataDir,
-		DryRun:   *dryRun,
+		Listen:    *listen,
+		ConfPath:  *confPath,
+		Iface:     *iface,
+		DataDir:   *dataDir,
+		DryRun:    *dryRun,
+		Userspace: *userspace,
+		RatesFile: rf,
 	})
 	if err != nil {
 		log.Fatalf("启动失败: %v", err)

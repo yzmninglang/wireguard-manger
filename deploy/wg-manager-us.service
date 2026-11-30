@@ -1,0 +1,15 @@
+[Unit]
+Description=WireGuard Manager (userspace wg0)
+After=network-online.target wgshim-wg0.service
+Wants=network-online.target
+Requires=wgshim-wg0.service
+
+[Service]
+Type=simple
+ExecStart=/opt/wg-manager/wg-manager -listen :8085 -wg-conf /etc/wireguard/wg0.conf -iface wg0 -data-dir /etc/wg-manager -userspace -rates-file /etc/wireguard/wg0-rates.json
+Restart=always
+RestartSec=3
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

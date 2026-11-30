@@ -1,0 +1,17 @@
+[Unit]
+Description=wgshim userspace WireGuard (wg0)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+Environment=WG_RATES_FILE=/etc/wireguard/wg0-rates.json
+ExecStartPre=/bin/sh -c 'ip link del wg0 2>/dev/null || true; rm -f /var/run/wireguard/wg0.sock'
+ExecStart=/opt/wgshim/wgshim -f wg0
+ExecStartPost=/opt/wgshim/wg0-up.sh
+ExecStopPost=/opt/wgshim/wg0-down.sh
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
