@@ -39,6 +39,9 @@ type Server struct {
 	lastApplyErr string
 	startedAt    time.Time
 
+	tcSupported bool
+	tcSig       string
+
 	guard *loginGuard
 }
 
@@ -79,6 +82,8 @@ func newServer(opts Options) (*Server, error) {
 		startedAt:  time.Now(),
 		guard:      newLoginGuard(),
 	}
+	s.tcSupported = probeTCSupport()
+	log.Printf("tc 限速支持: %v", s.tcSupported)
 
 	now := time.Now()
 	s.applyDefaultsLocked()
@@ -116,6 +121,13 @@ func newServer(opts Options) (*Server, error) {
 		log.Printf("同步 peer 路由失败: %v", err)
 		if s.lastApplyErr == "" {
 			s.lastApplyErr = "同步 peer 路由失败: " + err.Error()
+		}
+	}
+	// tc 规则不会持久化，启动时按数据库重建。
+	if err := s.syncTCLocked(now); err != nil {
+		log.Printf("同步限速规则失败: %v", err)
+		if s.lastApplyErr == "" {
+			s.lastApplyErr = "同步限速规则失败: " + err.Error()
 		}
 	}
 	if err := store.Save(db); err != nil {
@@ -373,6 +385,15 @@ func (s *Server) applyLocked(now time.Time) error {
 		s.setAppliedLocked(now)
 		return err
 	}
+	if err := s.syncTCLocked(now); err != nil {
+		msg := "同步限速规则失败: " + err.Error()
+		if s.lastApplyErr != msg {
+			log.Printf("%s", msg)
+		}
+		s.lastApplyErr = msg
+		s.setAppliedLocked(now)
+		return err
+	}
 	if s.lastApplyErr != "" {
 		log.Printf("WireGuard 配置已应用成功")
 	}
@@ -536,6 +557,16 @@ func (s *Server) allocIPsLocked() (string, string, error) {
 	return v4, v6, nil
 }
 
+func validateRate(v int) error {
+	if v == 0 {
+		return nil
+	}
+	if v < 8 || v > 10_000_000 {
+		return fmt.Errorf("限速需为 0（不限）或 8–10000000 kbps")
+	}
+	return nil
+}
+
 func validateAllowedIPs(in []string) ([]string, error) {
 	out := make([]string, 0, len(in))
 	for _, raw := range in {
@@ -563,7 +594,21 @@ func (s *Server) findAccountLocked(id string) *Account {
 	return nil
 }
 
+// filterIPv4 从 DNS/AllowedIPs 列表里剔除 IPv6 项（IPv6 项一定含冒号）。
+func filterIPv4(list []string) []string {
+	out := make([]string, 0, len(list))
+	for _, item := range list {
+		item = strings.TrimSpace(item)
+		if item == "" || strings.Contains(item, ":") {
+			continue
+		}
+		out = append(out, item)
+	}
+	return out
+}
+
 func (s *Server) clientConfigLocked(a *Account) string {
+	useV6 := s.db.Settings.ClientIPv6
 	var b strings.Builder
 	b.WriteString("[Interface]\n")
 	b.WriteString("PrivateKey = " + a.PrivateKey + "\n")
@@ -571,12 +616,16 @@ func (s *Server) clientConfigLocked(a *Account) string {
 	if a.IPv4 != "" {
 		addrs = append(addrs, a.IPv4+"/32")
 	}
-	if a.IPv6 != "" {
+	if useV6 && a.IPv6 != "" {
 		addrs = append(addrs, a.IPv6+"/128")
 	}
 	b.WriteString("Address = " + strings.Join(addrs, ", ") + "\n")
-	if len(s.db.Settings.DNS) > 0 {
-		b.WriteString("DNS = " + strings.Join(s.db.Settings.DNS, ", ") + "\n")
+	dnsList := s.db.Settings.DNS
+	if !useV6 {
+		dnsList = filterIPv4(dnsList)
+	}
+	if len(dnsList) > 0 {
+		b.WriteString("DNS = " + strings.Join(dnsList, ", ") + "\n")
 	}
 	if s.db.Settings.MTU > 0 {
 		fmt.Fprintf(&b, "MTU = %d\n", s.db.Settings.MTU)
@@ -587,8 +636,11 @@ func (s *Server) clientConfigLocked(a *Account) string {
 		b.WriteString("PresharedKey = " + a.PresharedKey + "\n")
 	}
 	allowed := s.db.Settings.ClientAllowedIPs
+	if !useV6 {
+		allowed = filterIPv4(allowed)
+	}
 	if len(allowed) == 0 {
-		allowed = []string{"0.0.0.0/0", "::/0"}
+		allowed = []string{"0.0.0.0/0"}
 	}
 	b.WriteString("AllowedIPs = " + strings.Join(allowed, ", ") + "\n")
 	if s.db.Settings.Endpoint != "" {
@@ -764,6 +816,8 @@ type accountView struct {
 	QuotaBytes      int64      `json:"quotaBytes"`
 	UsedBytes       int64      `json:"usedBytes"`
 	QuotaExceeded   bool       `json:"quotaExceeded"`
+	RateDownKbps    int        `json:"rateDownKbps"`
+	RateUpKbps      int        `json:"rateUpKbps"`
 	ManualFrozen    bool       `json:"manualFrozen"`
 	Imported        bool       `json:"imported"`
 	Exportable      bool       `json:"exportable"`
@@ -791,6 +845,7 @@ type serverView struct {
 	DryRun         bool      `json:"dryRun"`
 	WgError        string    `json:"wgError"`
 	LastApplyError string    `json:"lastApplyError"`
+	TCSupported    bool      `json:"tcSupported"`
 }
 
 type statsView struct {
@@ -828,6 +883,8 @@ func (s *Server) accountViewLocked(a *Account, now time.Time) accountView {
 		QuotaBytes:    a.QuotaBytes,
 		UsedBytes:     a.UsedBytes,
 		QuotaExceeded: a.QuotaExceeded(),
+		RateDownKbps:  a.RateDownKbps,
+		RateUpKbps:    a.RateUpKbps,
 		ManualFrozen:  a.ManualFrozen,
 		Imported:      a.Imported,
 		Exportable:    a.PrivateKey != "",
@@ -899,6 +956,7 @@ func (s *Server) stateLocked(csrf string) stateView {
 			DryRun:         s.opts.DryRun,
 			WgError:        s.wgErr,
 			LastApplyError: s.lastApplyErr,
+			TCSupported:    s.tcSupported,
 		},
 		Settings: s.db.Settings,
 		Accounts: accs,

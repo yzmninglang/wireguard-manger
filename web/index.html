@@ -123,6 +123,11 @@
         <input id="fQuota" type="number" min="0" step="0.1" placeholder="例如 100">
       </label>
       <p class="muted small">累计上行 + 下行，用满后自动冻结断开；在详情里可单独重置已用流量。</p>
+      <div class="grid2">
+        <label class="field"><span>下行限速（Mbps，0/空 = 不限）</span><input id="fRateDown" type="number" min="0" step="0.1" placeholder="例如 50"></label>
+        <label class="field"><span>上行限速（Mbps，0/空 = 不限）</span><input id="fRateUp" type="number" min="0" step="0.1" placeholder="例如 10"></label>
+      </div>
+      <p class="muted small">限速依赖内核 tc，目前只作用于 IPv4；hinas 的 4.4 定制内核不支持，设置后不会生效。</p>
       <label class="check" id="pskRow"><input type="checkbox" id="fPsk" checked> 为该账户生成预共享密钥（PSK，更安全）</label>
       <p class="form-error" id="accountError"></p>
     </div>
@@ -189,6 +194,7 @@
         <label class="field"><span>MTU（0 = 默认）</span><input id="sMtu" type="number" min="0" max="9000"></label>
         <label class="check"><input type="checkbox" id="sPsk"> 新账户默认使用 PSK</label>
       </div>
+      <label class="check"><input type="checkbox" id="sClientV6"> 生成客户端配置时包含 IPv6（服务器没有 IPv6 出口时请关闭）</label>
       <h4>地址池</h4>
       <div class="grid2">
         <label class="field"><span>IPv4 地址池（/24）</span><input id="sV4"></label>

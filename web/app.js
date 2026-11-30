@@ -185,6 +185,9 @@ function render() {
   if (sv.lastApplyError) problems.push('下发 WireGuard 配置失败：' + sv.lastApplyError);
   if (!sv.endpoint) problems.push('未设置客户端 Endpoint，导出的配置将缺少服务器地址（请到「设置」填写）。');
   if (st.unapplied > 0) problems.push(`有 ${st.unapplied} 个账户的生效状态与 WireGuard 不一致，可点击「同步配置」重试。`);
+  if (!sv.tcSupported && state.accounts.some((a) => a.rateDownKbps || a.rateUpKbps)) {
+    problems.push('当前内核不支持 tc 限速，已设置的限速不会生效。');
+  }
   if (state.needsPasswordChange) problems.push('仍在使用初始密码，请尽快在「设置」中修改。');
   const banner = $('#banner');
   if (problems.length) {
@@ -232,13 +235,13 @@ function statusHTML(a) {
 
 function trafficHTML(a) {
   if (!a.quotaBytes) {
-    return `↓ ${fmtBytes(a.rx)}<div class="muted small">↑ ${fmtBytes(a.tx)}</div>`;
+    return `↓ ${fmtBytes(a.rx)}<div class="muted small">↑ ${fmtBytes(a.tx)}</div>${rateLineHTML(a)}`;
   }
   const pct = Math.min(100, (a.usedBytes / a.quotaBytes) * 100);
   const cls = pct >= 100 ? 'danger' : pct >= 85 ? 'warn' : '';
   return `<span class="${a.quotaExceeded ? 'danger-text' : ''}">${fmtBytes(a.usedBytes)} / ${fmtBytes(a.quotaBytes)}</span>
     <progress class="usage ${cls}" max="100" value="${pct.toFixed(1)}"></progress>
-    <div class="muted small">本次 ↓ ${fmtBytes(a.rx)} ↑ ${fmtBytes(a.tx)}</div>`;
+    <div class="muted small">本次 ↓ ${fmtBytes(a.rx)} ↑ ${fmtBytes(a.tx)}</div>${rateLineHTML(a)}`;
 }
 
 function usageHTML(a) {
@@ -412,6 +415,8 @@ function openAccountDialog(a) {
   $('#fNote').value = a ? a.note : '';
   $('#fExtra').value = a ? (a.extraAllowedIPs || []).join(', ') : '';
   $('#fQuota').value = a && a.quotaBytes > 0 ? String(Number((a.quotaBytes / (1024 ** 3)).toFixed(3))) : '';
+  $('#fRateDown').value = a && a.rateDownKbps > 0 ? String(a.rateDownKbps / 1000) : '';
+  $('#fRateUp').value = a && a.rateUpKbps > 0 ? String(a.rateUpKbps / 1000) : '';
   $('#accountError').textContent = '';
   $('#accountSubmit').textContent = a ? '保存' : '创建';
 
@@ -457,6 +462,22 @@ function quotaFromInput() {
   return Math.round(v * 1024 * 1024 * 1024);
 }
 
+function rateFromInput(sel) {
+  const v = Number($(sel).value);
+  if (!Number.isFinite(v) || v <= 0) return 0;
+  return Math.round(v * 1000);
+}
+
+function fmtRate(kbps) {
+  if (!kbps) return '不限';
+  return kbps >= 1000 ? `${Number((kbps / 1000).toFixed(1))} Mbps` : `${kbps} kbps`;
+}
+
+function rateLineHTML(a) {
+  if (!a.rateDownKbps && !a.rateUpKbps) return '';
+  return `<div class="muted small">限速 ↓ ${fmtRate(a.rateDownKbps)} / ↑ ${fmtRate(a.rateUpKbps)}</div>`;
+}
+
 async function submitAccount(ev) {
   ev.preventDefault();
   const errBox = $('#accountError');
@@ -470,6 +491,8 @@ async function submitAccount(ev) {
     note: $('#fNote').value.trim(),
     extraAllowedIPs: splitCSV($('#fExtra').value),
     quotaBytes: quotaFromInput(),
+    rateDownKbps: rateFromInput('#fRateDown'),
+    rateUpKbps: rateFromInput('#fRateUp'),
   };
 
   const btn = $('#accountSubmit');
@@ -549,6 +572,7 @@ function openDetail(a) {
     item('状态', statusHTML(a)),
     item('到期', expiryHTML(a)),
     item('流量额度', a.quotaBytes > 0 ? `<span class="mono">${fmtBytes(a.quotaBytes)}</span>` : '<span class="muted">不限</span>'),
+    item('限速', (a.rateDownKbps || a.rateUpKbps) ? `↓ ${fmtRate(a.rateDownKbps)} / ↑ ${fmtRate(a.rateUpKbps)}` : '<span class="muted">不限</span>'),
     item('已用流量', usageHTML(a), 'full'),
     item('IPv4', `<span class="mono">${esc(a.ipv4 || '—')}</span>`),
     item('IPv6', `<span class="mono">${esc(a.ipv6 || '—')}</span>`),
@@ -628,23 +652,59 @@ async function openConfig(a) {
   }
 }
 
+function selectConfigText() {
+  const pre = $('#configText');
+  if (!pre) return;
+  const range = document.createRange();
+  range.selectNodeContents(pre);
+  const sel = window.getSelection();
+  sel.removeAllRanges();
+  sel.addRange(range);
+}
+
+// 同步兜底：必须在点击手势内直接执行。临时 textarea 要放进 dialog，
+// 因为 dialog 打开时 body 其余部分是 inert 的，放 body 上会选不中/复制失败。
+function legacyCopy(text) {
+  const dialog = $('#configDialog');
+  const ta = document.createElement('textarea');
+  ta.value = text;
+  ta.setAttribute('readonly', '');
+  ta.style.position = 'fixed';
+  ta.style.left = '-9999px';
+  ta.style.top = '0';
+  dialog.appendChild(ta);
+  let ok = false;
+  try {
+    ta.focus();
+    ta.select();
+    ta.setSelectionRange(0, text.length);
+    ok = document.execCommand('copy');
+  } catch (_) {
+    ok = false;
+  }
+  dialog.removeChild(ta);
+  return ok;
+}
+
 async function copyConfig() {
   if (!configAccount) return;
-  try {
-    await navigator.clipboard.writeText(configAccount.text);
-    toast('配置已复制到剪贴板');
-  } catch (_) {
-    const ta = document.createElement('textarea');
-    ta.value = configAccount.text;
-    ta.setAttribute('readonly', '');
-    ta.style.position = 'fixed';
-    ta.style.opacity = '0';
-    document.body.appendChild(ta);
-    ta.select();
-    try { document.execCommand('copy'); toast('配置已复制到剪贴板'); }
-    catch (e) { toast('复制失败，请手动选择文本', 'error'); }
-    document.body.removeChild(ta);
+  const text = configAccount.text;
+  // HTTP 下不是安全上下文，navigator.clipboard 不可用，直接走同步兜底
+  if (window.isSecureContext && navigator.clipboard && navigator.clipboard.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      toast('配置已复制到剪贴板');
+      return;
+    } catch (_) {
+      // 权限被拒绝时继续走兜底
+    }
   }
+  if (legacyCopy(text)) {
+    toast('配置已复制到剪贴板');
+    return;
+  }
+  selectConfigText();
+  toast('浏览器拦截了自动复制，已选中配置文本，请按 Ctrl+C', 'warn', 6000);
 }
 
 function downloadConfig() {
@@ -664,6 +724,7 @@ function openSettings() {
   $('#sKeepalive').value = st.persistentKeepalive || 0;
   $('#sMtu').value = st.mtu || 0;
   $('#sPsk').checked = !!st.usePsk;
+  $('#sClientV6').checked = !!st.clientIPv6;
   $('#sV4').value = st.v4cidr || '';
   $('#sV6').value = st.v6prefix || '';
   $('#settingsError').textContent = '';
@@ -682,6 +743,7 @@ function openSettings() {
     ['数据目录', sv.dataDir],
     ['版本', 'v' + sv.version],
     ['运行模式', sv.dryRun ? 'dry-run（不执行 wg 命令）' : '正常'],
+    ['限速支持', sv.tcSupported ? '支持（tc HTB + police）' : '不支持（内核缺少 tc 模块）'],
     ['启动时间', dateText(sv.startedAt)],
   ];
   $('#serverInfo').innerHTML = rows.map(([k, v]) =>
@@ -708,6 +770,7 @@ async function saveSettings(ev) {
     v4cidr: $('#sV4').value.trim(),
     v6prefix: $('#sV6').value.trim(),
     usePsk: $('#sPsk').checked,
+    clientIPv6: $('#sClientV6').checked,
   };
   try {
     await api('/api/settings', { method: 'POST', body: payload });

@@ -48,7 +48,7 @@ func newDB() *DB {
 		CreatedAt:     now,
 		UpdatedAt:     now,
 		Settings: Settings{
-			DNS:                 []string{"114.114.114.114", "2400:3200::1"},
+			DNS:                 []string{"119.29.29.29", "202.114.0.131"},
 			ClientAllowedIPs:    []string{"0.0.0.0/0", "::/0"},
 			PersistentKeepalive: 25,
 			V4CIDR:              "192.168.54.0/24",

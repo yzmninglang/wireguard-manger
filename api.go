@@ -294,6 +294,8 @@ func (s *Server) handleCreateAccount(w http.ResponseWriter, r *http.Request) {
 		ExpirySeconds   *int64   `json:"expirySeconds"`
 		ExtraAllowedIPs []string `json:"extraAllowedIPs"`
 		QuotaBytes      *int64   `json:"quotaBytes"`
+		RateDownKbps    *int     `json:"rateDownKbps"`
+		RateUpKbps      *int     `json:"rateUpKbps"`
 		PSK             *bool    `json:"psk"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
@@ -350,6 +352,20 @@ func (s *Server) handleCreateAccount(w http.ResponseWriter, r *http.Request) {
 		}
 		a.QuotaBytes = q
 	}
+	if req.RateDownKbps != nil {
+		if err := validateRate(*req.RateDownKbps); err != nil {
+			jsonError(w, http.StatusBadRequest, "下行"+err.Error())
+			return
+		}
+		a.RateDownKbps = *req.RateDownKbps
+	}
+	if req.RateUpKbps != nil {
+		if err := validateRate(*req.RateUpKbps); err != nil {
+			jsonError(w, http.StatusBadRequest, "上行"+err.Error())
+			return
+		}
+		a.RateUpKbps = *req.RateUpKbps
+	}
 	usePSK := s.db.Settings.UsePSK
 	if req.PSK != nil {
 		usePSK = *req.PSK
@@ -391,6 +407,8 @@ func (s *Server) handleUpdateAccount(w http.ResponseWriter, r *http.Request) {
 		Note            string   `json:"note"`
 		ExtraAllowedIPs []string `json:"extraAllowedIPs"`
 		QuotaBytes      *int64   `json:"quotaBytes"`
+		RateDownKbps    *int     `json:"rateDownKbps"`
+		RateUpKbps      *int     `json:"rateUpKbps"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
 		jsonError(w, http.StatusBadRequest, "请求格式错误")
@@ -429,6 +447,20 @@ func (s *Server) handleUpdateAccount(w http.ResponseWriter, r *http.Request) {
 			a.QuotaNotified = false
 		}
 		a.QuotaBytes = q
+	}
+	if req.RateDownKbps != nil {
+		if err := validateRate(*req.RateDownKbps); err != nil {
+			jsonError(w, http.StatusBadRequest, "下行"+err.Error())
+			return
+		}
+		a.RateDownKbps = *req.RateDownKbps
+	}
+	if req.RateUpKbps != nil {
+		if err := validateRate(*req.RateUpKbps); err != nil {
+			jsonError(w, http.StatusBadRequest, "上行"+err.Error())
+			return
+		}
+		a.RateUpKbps = *req.RateUpKbps
 	}
 	a.UpdatedAt = now
 	a.AddEvent(now, "edit", "修改账户信息")
@@ -657,6 +689,7 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 		V4CIDR              string   `json:"v4cidr"`
 		V6Prefix            string   `json:"v6prefix"`
 		UsePSK              bool     `json:"usePsk"`
+		ClientIPv6          bool     `json:"clientIPv6"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
 		jsonError(w, http.StatusBadRequest, "请求格式错误")
@@ -722,6 +755,7 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 	set.V4CIDR = v4
 	set.V6Prefix = v6
 	set.UsePSK = req.UsePSK
+	set.ClientIPv6 = req.ClientIPv6
 	s.saveLocked()
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "settings": s.db.Settings})
 }

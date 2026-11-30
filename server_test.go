@@ -1,6 +1,7 @@
 package main
 
 import (
+	"strings"
 	"testing"
 	"time"
 )
@@ -51,6 +52,35 @@ func TestValidateAllowedIPs(t *testing.T) {
 	}
 	if _, err := validateAllowedIPs([]string{"300.1.1.0/24"}); err == nil {
 		t.Fatal("非法 CIDR 未报错")
+	}
+}
+
+func TestClientConfigIPv6Toggle(t *testing.T) {
+	s := &Server{
+		db: &DB{Settings: Settings{
+			Endpoint:            "vpn.example.com:53",
+			DNS:                 []string{"119.29.29.29", "2400:3200::1"},
+			ClientAllowedIPs:    []string{"0.0.0.0/0", "::/0"},
+			PersistentKeepalive: 25,
+		}},
+		serverPub: "SERVERPUB",
+	}
+	a := &Account{PrivateKey: "CLIENTPRIV", IPv4: "192.168.54.9", IPv6: "fd23:23:23::9"}
+
+	conf := s.clientConfigLocked(a)
+	if strings.Contains(conf, "::/0") || strings.Contains(conf, "2400:") || strings.Contains(conf, "fd23:") {
+		t.Fatalf("关闭 IPv6 时配置仍包含 IPv6:\n%s", conf)
+	}
+	if !strings.Contains(conf, "Address = 192.168.54.9/32") {
+		t.Fatalf("IPv4 地址缺失:\n%s", conf)
+	}
+
+	s.db.Settings.ClientIPv6 = true
+	conf = s.clientConfigLocked(a)
+	for _, want := range []string{"fd23:23:23::9/128", "::/0", "2400:3200::1"} {
+		if !strings.Contains(conf, want) {
+			t.Fatalf("开启 IPv6 后配置缺少 %q:\n%s", want, conf)
+		}
 	}
 }
 

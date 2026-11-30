@@ -6,7 +6,7 @@ import (
 )
 
 const (
-	appVersion = "1.1.0"
+	appVersion = "1.2.0"
 	maxEvents  = 40
 	// 最近握手在此时长内视为在线
 	onlineWindow = 3 * time.Minute
@@ -45,6 +45,10 @@ type Account struct {
 	QuotaNotified bool  `json:"quotaNotified,omitempty"`
 	LastRx        int64 `json:"lastRx,omitempty"`
 	LastTx        int64 `json:"lastTx,omitempty"`
+
+	// 限速（kbps，0 = 不限）。依赖内核 tc 支持。
+	RateDownKbps int `json:"rateDownKbps,omitempty"`
+	RateUpKbps   int `json:"rateUpKbps,omitempty"`
 
 	LastHandshake int64      `json:"lastHandshake,omitempty"`
 	LastSeen      *time.Time `json:"lastSeen,omitempty"`
@@ -137,6 +141,9 @@ type Settings struct {
 	V4CIDR              string   `json:"v4cidr"`
 	V6Prefix            string   `json:"v6prefix"`
 	UsePSK              bool     `json:"usePsk"`
+	// ClientIPv6 控制生成客户端配置时是否包含 IPv6（Address / ::/0 / IPv6 DNS）。
+	// 服务器没有可用 IPv6 出口时应保持关闭，否则客户端会尝试 IPv6 造成偶发失败。
+	ClientIPv6 bool `json:"clientIPv6"`
 }
 
 type DB struct {
