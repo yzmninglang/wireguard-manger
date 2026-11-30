@@ -25,6 +25,16 @@
 
 > 非 WireGuard 官方项目。WireGuard® 是 Jason A. Donenfeld 的注册商标，logo 版权归 WireGuard 项目所有。
 
+## 🖥 界面预览
+
+<p align="center">
+  <img src="docs/assets/screenshot.png" alt="wg-manager 控制台" width="900">
+</p>
+
+<p align="center">
+  <sub>账户状态、到期、流量配额、限速、在线情况与最近握手一屏可见</sub>
+</p>
+
 ## ✨ 特性
 
 - **账户管理**：增删改、自动分配未占用的 IPv4 / IPv6、手动冻结/解冻
