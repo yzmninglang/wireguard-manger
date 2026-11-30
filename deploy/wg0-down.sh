@@ -1,9 +1,9 @@
 #!/bin/sh
-# wgshim wg0 停止时：执行 PostDown、删除接口和 UAPI socket。
+# wgshim 停止时：执行 PostDown、删除接口和 UAPI socket。
 set -u
 
-IFACE=wg0
-CONF=/etc/wireguard/$IFACE.conf
+IFACE=${IFACE:-wg0}
+CONF=${CONF:-/etc/wireguard/$IFACE.conf}
 
 POSTDOWN=$(sed -n 's/^PostDown *= *//p' "$CONF" | head -1)
 if [ -n "$POSTDOWN" ]; then

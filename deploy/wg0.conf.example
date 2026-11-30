@@ -1,0 +1,19 @@
+# 示例服务端配置（内核模式 / 用户态模式通用）。
+# 复制到 /etc/wireguard/wg0.conf 后替换：
+#   - PrivateKey：`wg genkey` 生成
+#   - Address / ListenPort：按你的网络规划
+#   - PostUp/PostDown 里的 ens3/eth0：改成实际出口网卡
+#   - 192.168.54.0/24：改成 Address 所在网段
+#
+# 注意：PostUp 里必须允许 wg0 转发并做 MASQUERADE，否则客户端只能访问服务器本身，
+#       无法访问内网/互联网。
+
+[Interface]
+Address = 192.168.54.1/32
+ListenPort = 53
+PrivateKey = <服务端私钥>
+MTU = 1420
+PostUp = sysctl -w net.ipv4.ip_forward=1; iptables -A FORWARD -i %i -j ACCEPT; iptables -A FORWARD -o %i -j ACCEPT; iptables -t nat -A POSTROUTING -s 192.168.54.0/24 -o eth0 -j MASQUERADE
+PostDown = iptables -D FORWARD -i %i -j ACCEPT; iptables -D FORWARD -o %i -j ACCEPT; iptables -t nat -D POSTROUTING -s 192.168.54.0/24 -o eth0 -j MASQUERADE
+
+# peer 由管理器生成，不要手写。

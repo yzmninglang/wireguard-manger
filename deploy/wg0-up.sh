@@ -1,19 +1,28 @@
 #!/bin/sh
-# wgshim wg0 启动后：设置地址、MTU、执行 wg0.conf 里的 PostUp。
-# 需要与 wg0.conf 的 [Interface] Address 保持一致。
+# wgshim 启动后：按 wg0.conf 的 Address 设置地址，设置 MTU，执行 PostUp。
 set -u
 
-IFACE=wg0
-CONF=/etc/wireguard/$IFACE.conf
+IFACE=${IFACE:-wg0}
+CONF=${CONF:-/etc/wireguard/$IFACE.conf}
+MTU=${MTU:-1420}
 
 for i in $(seq 1 100); do
   ip link show "$IFACE" >/dev/null 2>&1 && break
   sleep 0.1
 done
 
-ip addr add 192.168.54.1/32 dev "$IFACE" 2>/dev/null || true
-ip -6 addr add fe80::1111:211:22ff:fe33:4455/64 dev "$IFACE" 2>/dev/null || true
-ip link set dev "$IFACE" mtu 1420 up
+ADDRS=$(sed -n 's/^Address *= *//p' "$CONF" | head -1)
+if [ -n "$ADDRS" ]; then
+  echo "$ADDRS" | tr ',' '\n' | while IFS= read -r addr; do
+    addr=$(printf '%s' "$addr" | tr -d ' ')
+    [ -z "$addr" ] && continue
+    case "$addr" in
+      *:*) ip -6 addr add "$addr" dev "$IFACE" 2>/dev/null || true ;;
+      *)   ip addr add "$addr" dev "$IFACE" 2>/dev/null || true ;;
+    esac
+  done
+fi
+ip link set dev "$IFACE" mtu "$MTU" up
 
 POSTUP=$(sed -n 's/^PostUp *= *//p' "$CONF" | head -1)
 if [ -n "$POSTUP" ]; then

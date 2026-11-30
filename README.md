@@ -11,7 +11,7 @@
 | 按账户限速 | `tc`（需要内核 `sch_htb` / `act_police`） | wgshim 内部 TUN 限速，不依赖内核模块 |
 | 适用 | 内核支持 tc 的机器 | 内核缺少 tc 的机器（如 hinas 4.4） |
 
-同一份管理器二进制同时支持两种模式。详细设计见 [docs/architecture.md](docs/architecture.md)；用户态部署、迁移与回滚见 [docs/userspace.md](docs/userspace.md)。
+同一份管理器二进制同时支持两种模式。详细设计见 [docs/architecture.md](docs/architecture.md)；用户态部署、迁移与回滚见 [docs/userspace.md](docs/userspace.md)；**从零部署（含依赖、示例配置、防火墙、首次使用检查清单）见 [docs/deploy-from-scratch.md](docs/deploy-from-scratch.md)**。
 
 ## 功能
 
@@ -49,11 +49,20 @@ docs/          架构与用户态部署文档
 testdata/      dry-run 冒烟测试
 ```
 
-## 构建（本机交叉编译）
+## 环境要求
+
+- Linux + systemd，root 权限（改接口/路由/iptables）
+- `iproute2`、`iptables`；内核模式还需要 `wireguard-tools` 和内核 WireGuard
+- 内核模式限速需要 `tc` 及 `sch_htb` / `act_police`；用户态模式只需要 `/dev/net/tun`
+- 管理页面默认 TCP 8085；WireGuard 需要放行对应 UDP 端口
+
+## 构建与发布包（本机交叉编译）
 
 ```sh
-./build.sh
-# 或
+./build.sh          # 管理器 arm64 + amd64
+./package.sh        # 发布包：管理器 + wgshim + deploy/ + docs/
+ARCH=amd64 ./package.sh
+# 或手动
 CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags "-s -w" -o dist/wg-manager-linux-arm64 .
 ```
 
@@ -65,6 +74,8 @@ CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags "-s -w" -o wgs
 ```
 
 ## 安装：内核模式（默认）
+
+下面假设 `/etc/wireguard/wg0.conf` 已经存在并能 `wg-quick up`。**从零开始（没有 wg0.conf）请看 [docs/deploy-from-scratch.md](docs/deploy-from-scratch.md)**。
 
 ```sh
 install -d /opt/wg-manager

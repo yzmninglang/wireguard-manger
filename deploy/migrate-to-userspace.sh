@@ -67,7 +67,7 @@ for i in $(seq 1 30); do
   WA=0; systemctl is-active --quiet "$SERVICE_SHIM" && WA=1
   MA=0; systemctl is-active --quiet "$SERVICE_USER" && MA=1
   SK=0; [ -S "/var/run/wireguard/$IFACE.sock" ] && SK=1
-  AD=0; ip -4 addr show "$IFACE" 2>/dev/null | grep -q '192.168.54.1' && AD=1
+  AD=0; ip -4 addr show "$IFACE" 2>/dev/null | grep -q 'inet ' && AD=1
   HL=0; curl -fsS --max-time 3 http://127.0.0.1:8085/healthz >/dev/null 2>&1 && HL=1
   PE=$(wg show "$IFACE" peers 2>/dev/null | wc -l)
   echo "try $i: wgshim=$WA manager=$MA sock=$SK addr=$AD health=$HL peers=$PE/$EXPECTED"
