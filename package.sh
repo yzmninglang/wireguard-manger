@@ -30,10 +30,12 @@ mkdir -p "$STAGE"
 install -m 755 "dist/wg-manager-linux-$ARCH" "$STAGE/wg-manager-linux-$ARCH"
 install -m 755 "dist/wgshim-linux-$ARCH" "$STAGE/wgshim-linux-$ARCH"
 cp -a deploy docs "$STAGE/"
-cp README.md "$STAGE/"
+cp README.md LICENSE "$STAGE/"
 
 tar -C dist/pkg -czf "dist/wg-manager-$VERSION-linux-$ARCH.tar.gz" "wg-manager-$VERSION-linux-$ARCH"
+cp "dist/wg-manager-$VERSION-linux-$ARCH.tar.gz" "dist/wg-manager-linux-$ARCH.tar.gz"
 rm -rf "$STAGE" dist/pkg
 
-echo "发布包：dist/wg-manager-$VERSION-linux-$ARCH.tar.gz"
-sha256sum "dist/wg-manager-$VERSION-linux-$ARCH.tar.gz"
+echo "发布包："
+ls -lh "dist/wg-manager-$VERSION-linux-$ARCH.tar.gz" "dist/wg-manager-linux-$ARCH.tar.gz"
+sha256sum "dist/wg-manager-$VERSION-linux-$ARCH.tar.gz" "dist/wg-manager-linux-$ARCH.tar.gz"
